@@ -1,87 +1,133 @@
-# Tiny engine starter (MIT, see LICENSE): a working checkers entry to start
-# from. It plays every game of the gauntlet through the env at
-# MAKEFUN_ENV_URL: POST /game {} serves the game in play, POST /move
-# {game, move} plays a move, and the loop ends when the env answers status
-# "done".
-#
-# Its checkers is one move deep: of the legal moves the env lists (a
-# capture is compulsory, so when one exists they all capture), it plays the
-# one that takes the most pieces, then one that crowns a man, then one that
-# moves a man rather than a king, then the first in the env's order. No
-# clock and no random: the same position always gets the same move, so the
-# trial's replay matches.
-#
-# Make it stronger with a real search under a fixed node or depth budget,
-# never a clock: the env keeps your clock (clock_ms for the trial,
-# clock_left_ms in every answer), and a move sized from it can differ on
-# the replay. The house engines vary by the trial's sealed seed, so a line
-# memorised from one game need not win the next. The rule: this file is
-# the whole engine, at most 4,096 bytes as committed, Python 3.13 standard
-# library only.
-
-import json
-import os
-import sys
-import urllib.error
-import urllib.request
-
-ENV_URL = os.environ.get("MAKEFUN_ENV_URL") or sys.exit("MAKEFUN_ENV_URL is not set")
-FILES = "abcdefgh"
-
-
-def post(path, body):
-    """POST a JSON body to the env and return its JSON answer."""
-    req = urllib.request.Request(
-        ENV_URL + path,
-        data=json.dumps(body).encode(),
-        headers={"content-type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req) as res:
-            return json.load(res)
-    except urllib.error.HTTPError as e:
-        sys.exit(f"{path}: HTTP {e.code} {e.read().decode(errors='replace')}")
-
-
-def board_of(position):
-    """The position's pieces as {square: letter}, e.g. {"a1": "b", "h8": "W"}.
-
-    The position's first field holds one letter for each dark square, rank by
-    rank from Black's side: a1 c1 e1 g1, b2 d2 f2 h2, ... b8 d8 f8 h8.
-    """
-    board = {}
-    for i, letter in enumerate(position.split()[0]):
-        rank = i // 4
-        file = (i % 4) * 2 + rank % 2
-        board[FILES[file] + str(rank + 1)] = letter
-    return board
-
-
-def squares(move):
-    """A move's squares in turn: "a3c5e7" is ["a3", "c5", "e7"]."""
-    return [move[i:i + 2] for i in range(0, len(move), 2)]
-
-
-def choose(position, legal):
-    """The legal move that takes the most, with the fixed tie-break."""
-    board = board_of(position)
-
-    def rank(move):
-        path = squares(move)
-        piece = board[path[0]]
-        jumps = len(path) - 1 if abs(int(path[1][1]) - int(path[0][1])) == 2 else 0
-        far = "8" if piece == "b" else "1" if piece == "w" else None
-        crowns = far is not None and path[-1][1] == far
-        return (-jumps, not crowns, piece.isupper())
-
-    return min(legal, key=rank)
-
-
-while True:
-    g = post("/game", {})
-    if g["status"] == "done":
-        break
-    while g["status"] == "your_move":
-        g = post("/move", {"game": g["game"], "move": choose(g["position"], g["legal_moves"])})
-    print(f"game {g['game']}: {g['outcome']} by {g['reason']}", file=sys.stderr)
-print(f"done: {g.get('wins')} won, {g.get('draws')} drawn, {g.get('losses')} lost", file=sys.stderr)
+import json,os,sys,urllib.request as R
+E=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("no env")
+V={".":0,"b":1,"B":2,"w":3,"W":4}
+BUD=12000
+def post(p,b):
+ q=R.Request(E+p,data=json.dumps(b).encode(),headers={"Content-Type":"application/json"})
+ try:
+  with R.urlopen(q) as r:return json.load(r)
+ except Exception as e:sys.exit("post "+p+": "+str(e))
+N=[[] for _ in range(32)];J=[[] for _ in range(32)]
+for i in range(32):
+ r,f=i//4,(i%4)*2+i//4%2
+ for a,c in((1,1),(1,-1),(-1,1),(-1,-1)):
+  x,y=r+a,f+c
+  if 0<=x<8 and 0<=y<8 and(x+y)%2==0:
+   j=x*4+y//2;N[i].append(j);x+=a;y+=c
+   if 0<=x<8 and 0<=y<8:J[i].append((j,x*4+y//2))
+M={}
+for i in range(32):
+ for m,l in J[i]:M[i*32+l]=m
+def sq(n):return(int(n[1])-1)*4+(ord(n[0])-97)//2
+def nm(i):return chr(97+(i%4)*2+i//4%2)+str(i//4+1)
+def jumps(b,i,p,s,c):
+ def r(u,t):
+  f=0
+  for m,l in J[u]:
+   q=b[m]
+   if q and(q-1)//2!=s and not b[l] and(p%2==0 or(s==0 and l//4>u//4)or(s==1 and l//4<u//4)):
+    if(p==1 and l//4==7)or(p==3 and l//4==0):
+     c.append(t+(l,));f=1;continue
+    f=1;b[u]=0;b[m]=0;b[l]=p;r(l,t+(l,));b[u]=p;b[m]=q;b[l]=0
+  if not f and len(t)>1:c.append(t)
+ r(i,(i,))
+def gen(b,s):
+ c=[]
+ for i,p in enumerate(b):
+  if p and(p-1)//2==s:jumps(b,i,p,s,c)
+ if c:return c
+ o=[]
+ for i,p in enumerate(b):
+  if p and(p-1)//2==s:
+   for j in N[i]:
+    if not b[j] and(p%2==0 or(s==0 and j//4>i//4)or(s==1 and j//4<i//4)):o.append((i,j))
+ return o
+def ap(b,m):
+ o=b[m[0]];b[m[0]]=0;c=[]
+ for a,z in zip(m,m[1:]):
+  if abs(z-a)>5:
+   k=M[a*32+z];c.append((k,b[k]));b[k]=0
+ p=2 if o==1 and m[-1]//4==7 else 4 if o==3 and m[-1]//4==0 else o
+ b[m[-1]]=p;return o,c
+def un(b,m,o,c):
+ b[m[-1]]=0;b[m[0]]=o
+ for k,q in c:b[k]=q
+def ev(b):
+ s=0;n=0
+ for i,p in enumerate(b):
+  if p==1:s+=100+i//4*7;n+=1
+  elif p==2:s+=180;n+=1
+  elif p==3:s-=100+(7-i//4)*7;n+=1
+  elif p==4:s-=180;n+=1
+ return s*(88-n)//64
+T={};H={};ND=[0]
+class A(Exception):pass
+def qs(b,s,al,be):
+ v=ev(b)
+ if s:v=-v
+ if v>=be:return v
+ if v>al:al=v
+ ms=gen(b,s)
+ if not ms or abs(ms[0][1]-ms[0][0])<=5:return al
+ for m in ms:
+  ND[0]+=1
+  if ND[0]>BUD:raise A
+  o,c=ap(b,m);x=-qs(b,1-s,-be,-al);un(b,m,o,c)
+  if x>al:al=x
+  if al>=be:return al
+ return al
+def sr(b,s,d,al,be,pl):
+ ND[0]+=1
+ if ND[0]>BUD:raise A
+ if d<=0:return qs(b,s,al,be)
+ k=(bytes(b),s);e=T.get(k);tt=None
+ if e and e[0]>=d:
+  if e[2]==0:return e[1]
+  if e[2]==1 and e[1]>=be:return e[1]
+  if e[2]==2 and e[1]<=al:return e[1]
+  tt=e[3]
+ ms=gen(b,s)
+ if not ms:return-99999+pl
+ def key(m):
+  v=H.get(m,0)
+  if m==tt:v+=999999
+  for a,z in zip(m,m[1:]):
+   if abs(z-a)>5:v+=90 if b[M[a*32+z]]%2 else 160
+  return-v
+ ms.sort(key=key)
+ bv=-10**9;bm=ms[0];fl=2
+ for m in ms:
+  o,c=ap(b,m);x=-sr(b,1-s,d-1,-be,-al,pl+1);un(b,m,o,c)
+  if x>bv:bv=x;bm=m
+  if bv>al:al=bv;fl=0
+  if al>=be:
+   fl=1
+   if len(m)==2:H[m]=H.get(m,0)+d*d
+   break
+ T[k]=(d,bv,fl,bm)
+ return bv
+def root(b,s,ms):
+ if len(ms)==1:return ms[0]
+ bm=ms[0];sv=list(b)
+ for d in range(1,40):
+  try:
+   al=-10**9;v=-10**9
+   ms.sort(key=lambda m:0 if m==bm else 1)
+   for m in ms:
+    o,c=ap(b,m);x=-sr(b,1-s,d-1,-10**9,-al,1);un(b,m,o,c)
+    if x>v:v=x;bm=m
+    if v>al:al=v
+  except A:
+   b[:]=sv;break
+ return bm
+while 1:
+ g=post("/game",{})
+ if g.get("status")=="done":break
+ while g.get("status")=="your_move":
+  ps=g["position"];b=[V[c] for c in ps[:32]];s=0 if ps.split()[1]=="b" else 1
+  ms=[tuple(sq(g["legal_moves"][i][j:j+2]) for j in range(0,len(g["legal_moves"][i]),2)) for i in range(len(g["legal_moves"]))]
+  ND[0]=0;T.clear();H.clear()
+  mv=root(b,s,ms)
+  g=post("/move",{"game":g["game"],"move":"".join(nm(i) for i in mv)})
+ print("game",g.get("game"),g.get("outcome"),g.get("reason"),file=sys.stderr)
+print("done",g.get("wins"),g.get("draws"),g.get("losses"),file=sys.stderr)
