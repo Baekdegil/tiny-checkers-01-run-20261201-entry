@@ -1,7 +1,7 @@
 import json,os,sys,urllib.request as R
 E=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("no env")
 V={".":0,"b":1,"B":2,"w":3,"W":4}
-BUD=12000
+BUD=15000
 def post(p,b):
  q=R.Request(E+p,data=json.dumps(b).encode(),headers={"Content-Type":"application/json"})
  try:
@@ -55,10 +55,11 @@ def un(b,m,o,c):
 def ev(b):
  s=0;n=0
  for i,p in enumerate(b):
-  if p==1:s+=100+i//4*7;n+=1
-  elif p==2:s+=180;n+=1
-  elif p==3:s-=100+(7-i//4)*7;n+=1
-  elif p==4:s-=180;n+=1
+  r=i//4;f=(i%4)*2+r%2;c=14-abs(2*f-7)-abs(2*r-7)
+  if p==1:s+=100+r*7+c;n+=1
+  elif p==2:s+=200+2*c;n+=1
+  elif p==3:s-=100+(7-r)*7+c;n+=1
+  elif p==4:s-=200+2*c;n+=1
  return s*(88-n)//64
 T={};H={};ND=[0]
 class A(Exception):pass
