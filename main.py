@@ -1,23 +1,21 @@
 import json,os,sys,urllib.request as R
 E=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("no env")
-V={".":0,"b":1,"B":2,"w":3,"W":4}
 BUD=15000
 def post(p,b):
  q=R.Request(E+p,data=json.dumps(b).encode(),headers={"Content-Type":"application/json"})
  try:
   with R.urlopen(q) as r:return json.load(r)
- except Exception as e:sys.exit("post "+p+": "+str(e))
-N=[[] for _ in range(32)];J=[[] for _ in range(32)]
+ except Exception as e:sys.exit(e)
+N=[[] for _ in range(32)];J=[[] for _ in range(32)];W=[[],[],[],[],[]];Q=[];M={}
 for i in range(32):
  r,f=i//4,(i%4)*2+i//4%2
- for a,c in((1,1),(1,-1),(-1,1),(-1,-1)):
-  x,y=r+a,f+c
-  if 0<=x<8 and 0<=y<8 and(x+y)%2==0:
-   j=x*4+y//2;N[i].append(j);x+=a;y+=c
-   if 0<=x<8 and 0<=y<8:J[i].append((j,x*4+y//2))
-M={}
-for i in range(32):
- for m,l in J[i]:M[i*32+l]=m
+ t=14-abs(2*f-7)-abs(2*r-7)
+ Q.append(r);W[1].append(100+r*7+t);W[2].append(200+2*t);W[3].append(-100-(7-r)*7-t);W[4].append(-200-2*t)
+ for a,d in((1,1),(1,-1),(-1,1),(-1,-1)):
+  x,y=r+a,f+d
+  if 0<=x<8 and 0<=y<8:
+   j=x*4+y//2;N[i].append(j);x+=a;y+=d
+   if 0<=x<8 and 0<=y<8:J[i].append((j,x*4+y//2));M[i*32+x*4+y//2]=j
 def sq(n):return(int(n[1])-1)*4+(ord(n[0])-97)//2
 def nm(i):return chr(97+(i%4)*2+i//4%2)+str(i//4+1)
 def jumps(b,i,p,s,c):
@@ -55,13 +53,15 @@ def un(b,m,o,c):
 def ev(b):
  s=0;n=0
  for i,p in enumerate(b):
-  r=i//4;f=(i%4)*2+r%2;c=14-abs(2*f-7)-abs(2*r-7)
-  if p==1:s+=100+r*7+c;n+=1
-  elif p==2:s+=200+2*c;n+=1
-  elif p==3:s-=100+(7-r)*7+c;n+=1
-  elif p==4:s-=200+2*c;n+=1
- return s*(88-n)//64
-T={};H={};ND=[0]
+  if p:s+=W[p][i];n+=1
+ if n>14:return s*(88-n)//64
+ m=0
+ for i,p in enumerate(b):
+  if p:
+   for j in N[i]:
+    if not b[j] and(p%2==0 or(p==1 and Q[j]>Q[i])or(p==3 and Q[j]<Q[i])):m+=1 if p<3 else-1
+ return(s+m*4)*(88-n)//64
+T={};H={};ND=[0];S=set();G=[0]
 class A(Exception):pass
 def qs(b,s,al,be):
  v=ev(b)
@@ -115,7 +115,9 @@ def root(b,s,ms):
    al=-10**9;v=-10**9
    ms.sort(key=lambda m:0 if m==bm else 1)
    for m in ms:
-    o,c=ap(b,m);x=-sr(b,1-s,d-1,-10**9,-al,1);un(b,m,o,c)
+    o,c=ap(b,m);x=-sr(b,1-s,d-1,-10**9,-al,1)
+    if bytes(b) in S:x-=25
+    un(b,m,o,c)
     if x>v:v=x;bm=m
     if v>al:al=v
   except A:
@@ -125,10 +127,12 @@ while 1:
  g=post("/game",{})
  if g.get("status")=="done":break
  while g.get("status")=="your_move":
-  ps=g["position"];b=[V[c] for c in ps[:32]];s=0 if ps.split()[1]=="b" else 1
-  ms=[tuple(sq(g["legal_moves"][i][j:j+2]) for j in range(0,len(g["legal_moves"][i]),2)) for i in range(len(g["legal_moves"]))]
+  ps=g["position"];b=[".bBwW".find(c) for c in ps[:32]];s=0 if ps.split()[1]=="b" else 1
+  L=g["legal_moves"];ms=[tuple(sq(L[i][j:j+2]) for j in range(0,len(L[i]),2)) for i in range(len(L))]
+  if g["game"]!=G[0]:S.clear();G[0]=g["game"]
   ND[0]=0;T.clear();H.clear()
   mv=root(b,s,ms)
+  o,c=ap(b,mv);S.add(bytes(b));un(b,mv,o,c)
   g=post("/move",{"game":g["game"],"move":"".join(nm(i) for i in mv)})
  print("game",g.get("game"),g.get("outcome"),g.get("reason"),file=sys.stderr)
 print("done",g.get("wins"),g.get("draws"),g.get("losses"),file=sys.stderr)
